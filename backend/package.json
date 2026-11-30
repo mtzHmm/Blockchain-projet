@@ -1,0 +1,18 @@
+{
+  "name": "campagne-charite-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Backend de hachage hors chaîne des justificatifs (SHA-256 -> bytes32)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "campagne-charite-dapp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DApp de traçabilité et de déblocage conditionnel de dons (séquestre par jalons)",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "node": "hardhat node",
+    "deploy:local": "hardhat run scripts/deploy.js --network localhost",
+    "backend": "npm --prefix backend start"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-chai-matchers": "^1.0.6",
+    "@nomicfoundation/hardhat-network-helpers": "^1.0.12",
+    "@nomiclabs/hardhat-ethers": "^2.2.3",
+    "chai": "^4.5.0",
+    "ethers": "^5.7.2",
+    "hardhat": "^2.26.0"
+  }
+}

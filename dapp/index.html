@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dons sous séquestre</title>
+  <script src="https://cdn.tailwindcss.com/3.4.16"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js"></script>
+  <style>
+    body { font-feature-settings: "tnum"; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .tab-actif { background: #0f172a; color: #fff; }
+    .carte { background: #fff; border: 1px solid #e2e8f0; border-radius: 1rem; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+    .champ { width: 100%; border: 1px solid #cbd5e1; border-radius: .6rem; padding: .55rem .75rem; font-size: .9rem; background: #fff; }
+    .champ:focus { outline: 2px solid #10b981; outline-offset: 0; border-color: #10b981; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; border-radius: .6rem;
+           padding: .55rem 1rem; font-weight: 600; font-size: .875rem; transition: all .15s; }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .btn-primaire { background: #059669; color: #fff; } .btn-primaire:hover:not(:disabled) { background: #047857; }
+    .btn-sombre { background: #0f172a; color: #fff; } .btn-sombre:hover:not(:disabled) { background: #1e293b; }
+    .btn-clair { background: #f1f5f9; color: #0f172a; border: 1px solid #e2e8f0; } .btn-clair:hover:not(:disabled) { background: #e2e8f0; }
+    .btn-danger { background: #dc2626; color: #fff; } .btn-danger:hover:not(:disabled) { background: #b91c1c; }
+    .btn-ambre { background: #d97706; color: #fff; } .btn-ambre:hover:not(:disabled) { background: #b45309; }
+    .etiquette { display:block; font-size:.75rem; font-weight:600; color:#475569; margin-bottom:.25rem; text-transform: uppercase; letter-spacing: .03em; }
+    table th { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: #64748b; font-weight: 600; text-align: left; padding: .5rem .6rem; }
+    table td { padding: .55rem .6rem; border-top: 1px solid #f1f5f9; font-size: .85rem; vertical-align: top; }
+    #journal-evenements li { animation: apparition .35s ease-out; }
+    @keyframes apparition { from { background: #ecfdf5; } to { background: transparent; } }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+
+  <!-- ============================================================ En-tête -->
+  <header class="bg-slate-900 text-white">
+    <div class="max-w-7xl mx-auto px-4 py-4 flex flex-wrap items-center gap-4 justify-between">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="h-10 w-10 rounded-xl bg-emerald-500 grid place-items-center text-xl font-black shrink-0">◈</div>
+        <div class="min-w-0">
+          <h1 class="text-lg font-bold leading-tight">Dons sous séquestre</h1>
+          <p class="text-xs text-slate-400 truncate">Traçabilité et déblocage conditionnel par jalons · EVM</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 text-sm">
+        <select id="sel-mode" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-2 text-xs" title="Mode de signature">
+          <option value="metamask">Signature : MetaMask</option>
+          <option value="local">Signature : comptes Hardhat (démo locale)</option>
+        </select>
+        <select id="sel-compte-local" class="hidden bg-slate-800 border border-slate-700 rounded-lg px-2 py-2 text-xs"></select>
+        <div id="bloc-compte" class="hidden items-center gap-2 bg-slate-800 rounded-lg px-3 py-1.5">
+          <span id="badges-role" class="flex gap-1 flex-wrap"></span>
+          <span id="txt-compte" class="mono text-xs text-slate-300"></span>
+          <span id="txt-solde" class="text-xs text-emerald-300 font-semibold"></span>
+        </div>
+        <button id="btn-connexion" class="btn btn-primaire">Connecter MetaMask</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Bandeaux d'alerte (réseau, contrat, changement de compte guidé) -->
+  <div id="bandeaux" class="max-w-7xl mx-auto px-4 mt-4 space-y-2"></div>
+
+  <main class="max-w-7xl mx-auto px-4 py-4 grid grid-cols-1 xl:grid-cols-3 gap-4">
+
+    <!-- ===================================================== Colonne principale -->
+    <section class="xl:col-span-2 space-y-4 min-w-0">
+
+      <!-- Carte campagne -->
+      <div class="carte p-5">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p class="etiquette">Campagne</p>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span id="badge-etat" class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-200">—</span>
+              <span id="badge-solvabilite" class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-200">Invariant —</span>
+            </div>
+            <p class="mono text-xs text-slate-500 mt-2 break-all">Contrat : <span id="txt-contrat">—</span></p>
+          </div>
+          <div class="text-right">
+            <p class="text-3xl font-extrabold"><span id="txt-collecte">0</span> <span class="text-base font-semibold text-slate-500">/ <span id="txt-objectif">0</span> ETH</span></p>
+            <p class="text-xs text-slate-500" id="txt-pourcentage">0 % collecté</p>
+          </div>
+        </div>
+        <div class="mt-4 h-3 rounded-full bg-slate-100 overflow-hidden">
+          <div id="barre-progression" class="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-700" style="width:0%"></div>
+        </div>
+        <div class="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+          <div class="rounded-xl bg-slate-50 p-3"><p class="etiquette">Fin de collecte</p><p id="txt-date-limite" class="font-semibold mono">—</p></div>
+          <div class="rounded-xl bg-slate-50 p-3"><p class="etiquette">Délai maximal</p><p id="txt-date-max" class="font-semibold mono">—</p></div>
+          <div class="rounded-xl bg-slate-50 p-3"><p class="etiquette">Contestation</p><p id="txt-delai" class="font-semibold mono">—</p></div>
+          <div class="rounded-xl bg-slate-50 p-3"><p class="etiquette">Jalons libérés</p><p id="txt-jalons-liberes" class="font-semibold mono">—</p></div>
+        </div>
+      </div>
+
+      <!-- Onglets -->
+      <nav class="carte p-1.5 flex flex-wrap gap-1" id="onglets">
+        <button data-onglet="donateur" class="tab-actif px-4 py-2 rounded-lg text-sm font-semibold">Donateur</button>
+        <button data-onglet="association" class="px-4 py-2 rounded-lg text-sm font-semibold hover:bg-slate-100">Association</button>
+        <button data-onglet="validateur" class="px-4 py-2 rounded-lg text-sm font-semibold hover:bg-slate-100">Validateur</button>
+        <button data-onglet="tableau" class="px-4 py-2 rounded-lg text-sm font-semibold hover:bg-slate-100">Tableau de bord</button>
+        <button data-onglet="scenarios" class="px-4 py-2 rounded-lg text-sm font-semibold hover:bg-slate-100">Scénarios de démo</button>
+      </nav>
+
+      <!-- ------------------------------------------------------- Donateur -->
+      <div data-panneau="donateur" class="space-y-4">
+        <div class="grid md:grid-cols-2 gap-4">
+          <div class="carte p-5">
+            <h2 class="font-bold mb-1">Faire un don</h2>
+            <p class="text-xs text-slate-500 mb-4">Les fonds restent bloqués dans le contrat et ne sont versés qu'aux fournisseurs approuvés, jalon par jalon.</p>
+            <label class="etiquette" for="in-don">Montant (ETH)</label>
+            <div class="flex gap-2">
+              <input id="in-don" type="number" min="0" step="0.01" placeholder="0.5" class="champ" />
+              <button id="btn-max-don" class="btn btn-clair" title="Montant restant avant l'objectif">Max</button>
+            </div>
+            <p class="text-xs text-slate-500 mt-2">Reste à collecter : <b id="txt-reste">—</b> ETH</p>
+            <button id="btn-don" class="btn btn-primaire w-full mt-4">Donner</button>
+          </div>
+          <div class="carte p-5">
+            <h2 class="font-bold mb-1">Mes dons</h2>
+            <p class="text-3xl font-extrabold mt-2"><span id="txt-mes-dons">0</span> <span class="text-base text-slate-500">ETH</span></p>
+            <ul id="liste-mes-dons" class="mt-3 space-y-1 text-sm max-h-40 overflow-auto"></ul>
+          </div>
+        </div>
+        <div class="carte p-5" id="bloc-remboursement">
+          <h2 class="font-bold mb-1">Remboursement</h2>
+          <p id="txt-remboursement" class="text-sm text-slate-600">Disponible uniquement si la campagne échoue.</p>
+          <div class="mt-3 flex flex-wrap gap-2">
+            <button id="btn-ouvrir-remboursement" class="btn btn-ambre" disabled>Ouvrir le remboursement</button>
+            <button id="btn-reclamer" class="btn btn-danger" disabled>Réclamer mon remboursement</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ---------------------------------------------------- Association -->
+      <div data-panneau="association" class="space-y-4 hidden">
+        <div class="carte p-5">
+          <h2 class="font-bold mb-1">Proposer un fournisseur</h2>
+          <p class="text-xs text-slate-500 mb-4">Le fournisseur devra être approuvé par 2 validateurs sur 3. L'association ne peut proposer ni sa propre adresse, ni un validateur.</p>
+          <div class="grid md:grid-cols-5 gap-3">
+            <div class="md:col-span-3"><label class="etiquette" for="in-f-adresse">Adresse</label><input id="in-f-adresse" class="champ mono" placeholder="0x…" /></div>
+            <div class="md:col-span-2"><label class="etiquette" for="in-f-nom">Nom</label><input id="in-f-nom" class="champ" placeholder="Boulangerie Solidaire (test)" /></div>
+          </div>
+          <div class="mt-3 flex flex-wrap gap-2">
+            <button id="btn-proposer" class="btn btn-sombre">Proposer</button>
+            <button id="btn-prefill-f1" class="btn btn-clair">Pré-remplir Fournisseur 1 (#6)</button>
+            <button id="btn-prefill-f2" class="btn btn-clair">Pré-remplir Fournisseur 2 (#7)</button>
+          </div>
+        </div>
+
+        <div class="carte p-5">
+          <h2 class="font-bold mb-1">Déposer une facture</h2>
+          <p class="text-xs text-slate-500 mb-4">Les métadonnées sont envoyées au backend, qui les stocke et calcule le SHA-256. Seul ce hash (bytes32) est déposé on-chain via MetaMask.</p>
+          <div class="grid md:grid-cols-2 gap-3">
+            <div><label class="etiquette" for="sel-fact-jalon">Jalon</label><select id="sel-fact-jalon" class="champ"></select></div>
+            <div><label class="etiquette" for="sel-fact-fournisseur">Fournisseur approuvé</label><select id="sel-fact-fournisseur" class="champ"></select></div>
+            <div><label class="etiquette" for="in-fact-numero">N° de facture</label><input id="in-fact-numero" class="champ mono" placeholder="FAC-2026-001" /></div>
+            <div><label class="etiquette" for="in-fact-montant">Montant (ETH)</label><input id="in-fact-montant" class="champ mono" placeholder="1" /></div>
+            <div class="md:col-span-2"><label class="etiquette" for="in-fact-description">Description</label><input id="in-fact-description" class="champ" placeholder="Achat de denrées pour la distribution (données de test)" /></div>
+            <div><label class="etiquette" for="in-fact-date">Date</label><input id="in-fact-date" type="date" class="champ" /></div>
+            <div class="flex items-end"><button id="btn-deposer" class="btn btn-sombre w-full">Hacher (backend) puis déposer on-chain</button></div>
+          </div>
+          <div id="res-hash" class="hidden mt-3 rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs mono break-all"></div>
+        </div>
+
+        <div class="carte p-5">
+          <h2 class="font-bold mb-3">Jalons</h2>
+          <div class="overflow-x-auto"><table class="w-full" id="table-jalons-asso"></table></div>
+        </div>
+      </div>
+
+      <!-- ----------------------------------------------------- Validateur -->
+      <div data-panneau="validateur" class="space-y-4 hidden">
+        <div class="carte p-5">
+          <h2 class="font-bold mb-1">Fournisseurs à approuver</h2>
+          <p class="text-xs text-slate-500 mb-3">2 approbations sur 3 sont nécessaires.</p>
+          <div class="overflow-x-auto"><table class="w-full" id="table-fournisseurs-val"></table></div>
+        </div>
+        <div class="carte p-5">
+          <h2 class="font-bold mb-1">Jalons à approuver</h2>
+          <p class="text-xs text-slate-500 mb-3">Vérifiez le justificatif (intégrité SHA-256 recalculée par le backend + cohérence avec les données on-chain) avant d'approuver.</p>
+          <div class="overflow-x-auto"><table class="w-full" id="table-jalons-val"></table></div>
+          <div id="res-verification" class="hidden mt-4"></div>
+        </div>
+      </div>
+
+      <!-- ------------------------------------------------ Tableau de bord -->
+      <div data-panneau="tableau" class="space-y-4 hidden">
+        <div class="grid grid-cols-2 md:grid-cols-3 gap-3" id="kpis"></div>
+        <div class="carte p-5">
+          <h2 class="font-bold mb-3">Jalons</h2>
+          <div class="overflow-x-auto"><table class="w-full" id="table-jalons-tdb"></table></div>
+        </div>
+        <div class="carte p-5">
+          <h2 class="font-bold mb-3">Fournisseurs et paiements reçus</h2>
+          <div class="overflow-x-auto"><table class="w-full" id="table-fournisseurs-tdb"></table></div>
+        </div>
+        <div class="carte p-5">
+          <h2 class="font-bold mb-3">Validateurs</h2>
+          <ul id="liste-validateurs" class="text-sm space-y-1 mono"></ul>
+        </div>
+      </div>
+
+      <!-- ----------------------------------------------------- Scénarios -->
+      <div data-panneau="scenarios" class="space-y-4 hidden">
+        <div class="carte p-5">
+          <h2 class="font-bold mb-1">Scénarios de démonstration</h2>
+          <p class="text-xs text-slate-500 mb-4">
+            En mode <b>MetaMask</b>, chaque étape vous indique le compte à sélectionner dans MetaMask.
+            En mode <b>comptes Hardhat</b>, les transactions sont signées par les comptes déverrouillés du nœud local (aucun changement de compte).
+          </p>
+          <div class="grid sm:grid-cols-2 gap-3">
+            <button data-scenario="1" class="btn btn-primaire py-3">1 · Succès nominal</button>
+            <button data-scenario="2" class="btn btn-danger py-3">2 · Attaque RBAC rejetée</button>
+            <button data-scenario="3" class="btn btn-ambre py-3">3 · Règles métier rejetées</button>
+            <button data-scenario="4" class="btn btn-sombre py-3">4 · Échec et remboursement</button>
+          </div>
+          <div class="mt-4 flex flex-wrap items-center gap-4 text-sm">
+            <label class="flex items-center gap-2"><input type="checkbox" id="chk-envoyer-rejets" checked class="h-4 w-4" />
+              Envoyer réellement les transactions rejetées (minées avec statut 0)</label>
+            <span class="flex items-center gap-1">
+              <select id="sel-avance" class="champ py-1 text-xs w-auto">
+                <option value="35">+35 s (délai de contestation)</option>
+                <option value="660">+11 min (fin de collecte)</option>
+                <option value="3660">+61 min (délai maximal)</option>
+              </select>
+              <button id="btn-avancer-temps" class="btn btn-clair text-xs" title="evm_increaseTime + evm_mine sur le nœud Hardhat">⏩ Avancer le temps (Hardhat)</button>
+            </span>
+            <button id="btn-stop-scenario" class="btn btn-clair text-xs hidden">Interrompre</button>
+          </div>
+        </div>
+        <div class="carte p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="font-bold">Déroulé</h2>
+            <span id="txt-scenario-titre" class="text-xs text-slate-500"></span>
+          </div>
+          <ol id="journal-scenario" class="space-y-2 text-sm"></ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================== Journal d'audit -->
+    <aside class="space-y-4 min-w-0">
+      <div class="carte p-5 xl:sticky xl:top-4">
+        <div class="flex items-center justify-between">
+          <h2 class="font-bold">Live Audit Logs</h2>
+          <span class="flex items-center gap-1.5 text-xs text-emerald-600 font-semibold"><span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span><span id="txt-bloc">bloc —</span></span>
+        </div>
+        <p class="text-xs text-slate-500 mb-3">Tous les événements émis par le contrat, du plus récent au plus ancien.</p>
+        <ul id="journal-evenements" class="space-y-1 max-h-[75vh] overflow-auto text-xs"></ul>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Notifications -->
+  <div id="toasts" class="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 space-y-2 z-50"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
