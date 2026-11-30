@@ -1,5 +1,5 @@
 /* =============================================================================
- * DApp « Dons sous séquestre » — JavaScript Vanilla + Ethers.js v5 + MetaMask
+ * DApp « Fundchain » — JavaScript Vanilla + Ethers.js v5 + MetaMask
  * ============================================================================= */
 "use strict";
 
@@ -9,8 +9,8 @@
  * collez l'adresse ici à la main.
  */
 const CONFIG = {
-  CONTRACT_ADDRESS: "0xa513E6E4b8f2a923D98304ec87F64353C4D5C853",
-  DEPLOY_BLOCK: 20,
+  CONTRACT_ADDRESS: "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+  DEPLOY_BLOCK: 1,
   CHAIN_ID: 31337, // Hardhat Localhost
   CHAIN_NAME: "Hardhat Localhost",
   RPC_URL: "http://127.0.0.1:8545", // lecture, journal d'événements, mode « comptes Hardhat », voyage temporel
