@@ -349,6 +349,36 @@ async function changerReseau() {
   }
 }
 
+/**
+ * Recharge la page pour repartir d'un affichage propre (formulaires, vérifications,
+ * résultats du compte précédent). `message` est réaffiché après le rechargement.
+ * Jamais pendant un scénario : il change de compte à chaque étape.
+ */
+function rechargerPage(message) {
+  if (S.scenario.enCours) return false;
+  if (message) {
+    try {
+      sessionStorage.setItem("flash", JSON.stringify(message));
+    } catch (_) {
+      /* stockage indisponible : le message est simplement perdu */
+    }
+  }
+  window.location.reload();
+  return true;
+}
+
+function afficherMessageFlash() {
+  try {
+    const brut = sessionStorage.getItem("flash");
+    if (!brut) return;
+    sessionStorage.removeItem("flash");
+    const m = JSON.parse(brut);
+    toast(m.type || "ok", m.titre || "", m.texte || "");
+  } catch (_) {
+    /* rien à afficher */
+  }
+}
+
 function surComptesMetaMask(comptes) {
   S.compteMM = comptes && comptes[0] ? utils.getAddress(comptes[0]) : null;
   if (S.attenteCompte && eq(S.compteMM, S.attenteCompte.adresse)) {
@@ -357,7 +387,8 @@ function surComptesMetaMask(comptes) {
     bandeau("compte", null);
     resolve();
   }
-  rafraichir();
+  if (S.scenario.enCours) return rafraichir();
+  rechargerPage({ type: "info", titre: "Compte changé", texte: S.compteMM ? `Compte actif : ${court(S.compteMM)}` : "Aucun compte connecté" });
 }
 
 /** Mode MetaMask : attend que l'utilisateur sélectionne `adresse` dans MetaMask. */
@@ -614,8 +645,36 @@ function rolesDe(adresse) {
   return r;
 }
 
+/* --------------------------------------------- Boutons réservés à un rôle
+ * Confort d'interface uniquement : la vraie protection est dans le contrat
+ * (modifiers soloAssociation / soloValidateur). Le scénario 2 le démontre.
+ */
+const MSG_VALIDATEUR = "Réservé aux validateurs";
+const MSG_ASSOCIATION = "Réservé à l'association";
+
+function boutonReserve(libelle, message) {
+  return `<span class="inline-block cursor-not-allowed" title="${esc(message)}"><button class="btn btn-sombre py-1 px-3 text-xs" disabled aria-disabled="true" style="pointer-events:none">🔒 ${esc(libelle)}</button></span>`;
+}
+
+function majPermissionsUI() {
+  const moi = compteActif();
+  const estAsso = !!moi && eq(moi, S.d.association);
+  const estVal = !!moi && S.validateurs.some((v) => eq(v, moi));
+  const msgAsso = moi ? MSG_ASSOCIATION : "Connectez un compte";
+  for (const id of ["btn-proposer", "btn-deposer"]) {
+    const b = $(id);
+    b.disabled = !estAsso;
+    b.style.pointerEvents = estAsso ? "" : "none";
+    b.parentElement.title = estAsso ? "" : msgAsso;
+    b.parentElement.classList.toggle("cursor-not-allowed", !estAsso);
+  }
+  $("hint-asso").classList.toggle("hidden", estAsso);
+  $("hint-val").classList.toggle("hidden", estVal);
+}
+
 function rendreTout() {
   rendreCompte();
+  majPermissionsUI();
   rendreCampagne();
   rendreDonateur();
   rendreAssociation();
@@ -782,7 +841,9 @@ function rendreValidateur() {
             : `<span class="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-xs font-bold">Proposé (${f.approbations}/2)</span>`;
           const btn = f.approuve
             ? ""
-            : `<button class="btn btn-sombre py-1 px-3 text-xs" data-action="approuver-fournisseur" data-adresse="${f.adresse}" ${dejaVote ? "disabled" : ""}>${dejaVote ? "Déjà voté" : "Approuver"}</button>`;
+            : iv < 0
+              ? boutonReserve("Approuver", MSG_VALIDATEUR)
+              : `<button class="btn btn-sombre py-1 px-3 text-xs" data-action="approuver-fournisseur" data-adresse="${f.adresse}" ${dejaVote ? "disabled" : ""}>${dejaVote ? "Déjà voté" : "Approuver"}</button>`;
           return `<tr><td class="font-semibold">${esc(f.nom)}</td><td class="mono text-xs">${esc(f.adresse)}</td><td>${votesHtml(f.votes)}</td><td>${statut}</td><td>${btn}</td></tr>`;
         })
         .join("")}</tbody>`
@@ -800,8 +861,10 @@ function rendreValidateur() {
             <td>${votesHtml(j.votes)}</td><td>${statutJalon(j)}</td>
             <td class="whitespace-nowrap">
               <button class="btn btn-clair py-1 px-3 text-xs" data-action="verifier" data-id="${j.id}">${verif ? (verifOk ? "✓ Vérifié" : "✗ Anomalie") : "Vérifier le justificatif"}</button>
-              <button class="btn btn-sombre py-1 px-3 text-xs" data-action="approuver-jalon" data-id="${j.id}" ${!verifOk || dejaVote || j.approbations >= 3 ? "disabled" : ""}
-                title="${verifOk ? "" : "Vérifiez d'abord le justificatif"}">${dejaVote ? "Déjà voté" : "Approuver"}</button>
+              ${iv < 0
+                ? boutonReserve("Approuver", MSG_VALIDATEUR)
+                : `<button class="btn btn-sombre py-1 px-3 text-xs" data-action="approuver-jalon" data-id="${j.id}" ${!verifOk || dejaVote || j.approbations >= 3 ? "disabled" : ""}
+                title="${verifOk ? "" : "Vérifiez d'abord le justificatif"}">${dejaVote ? "Déjà voté" : "Approuver"}</button>`}
               ${boutonLiberer(j)}
             </td></tr>`;
         })
@@ -915,9 +978,12 @@ async function executerTx(libelle, signer, fn, args = [], overrides = {}, opts =
 }
 
 /** Action UI avec le compte actif ; les erreurs sont déjà notifiées. */
-async function action(libelle, fn, args = [], overrides = {}) {
+async function action(libelle, fn, args = [], overrides = {}, complement = "") {
   try {
-    return await executerTx(libelle, signerActif(), fn, args, overrides);
+    const r = await executerTx(libelle, signerActif(), fn, args, overrides);
+    // Affichage propre après chaque action réussie (le message est conservé)
+    rechargerPage({ type: "ok", titre: libelle, texte: `Confirmée au bloc ${r.recu.blockNumber}${complement ? ` · ${complement}` : ""}` });
+    return r;
   } catch (e) {
     if (!e.revert) toast("error", libelle, extraireRaison(e));
     return null;
@@ -1040,15 +1106,19 @@ function lierInterface() {
     $("btn-connexion").classList.toggle("hidden", S.mode === "local" || !!S.compteMM);
     verifierReseau().catch(() => {});
   };
-  selMode.addEventListener("change", () => {
+  // isTrusted : vrai seulement quand c'est l'utilisateur qui change le menu
+  // (le démarrage déclenche aussi « change » : il ne doit pas recharger la page).
+  selMode.addEventListener("change", (e) => {
     S.mode = selMode.value;
     ecrireStockage("mode", S.mode);
+    if (e.isTrusted && rechargerPage({ type: "info", titre: "Mode de signature changé", texte: selMode.options[selMode.selectedIndex].text })) return;
     appliquerMode();
     rafraichir();
   });
-  selCompte.addEventListener("change", () => {
+  selCompte.addEventListener("change", (e) => {
     S.compteLocal = selCompte.value;
     ecrireStockage("compteLocal", S.compteLocal);
+    if (e.isTrusted && rechargerPage({ type: "info", titre: "Compte changé", texte: selCompte.options[selCompte.selectedIndex].text })) return;
     rafraichir();
   });
   appliquerMode();
@@ -1181,7 +1251,7 @@ async function deposerFactureUI() {
   } catch (_) {
     /* déjà validé côté backend */
   }
-  const r = await action(`Dépôt de la facture du jalon #${id}`, "deposerFacture", [id, fournisseur, h.hash]);
+  const r = await action(`Dépôt de la facture du jalon #${id}`, "deposerFacture", [id, fournisseur, h.hash], {}, `hash ${court(h.hash)}`);
   if (r) {
     $("in-fact-numero").value = "";
     $("in-fact-description").value = "";
@@ -1538,11 +1608,14 @@ async function demarrer() {
   S.c = new ethers.Contract(CONFIG.CONTRACT_ADDRESS, ABI, S.lecture);
 
   lierInterface();
+  afficherMessageFlash();
 
   if (window.ethereum) {
     S.web3 = new ethers.providers.Web3Provider(window.ethereum, "any");
     window.ethereum.on("accountsChanged", surComptesMetaMask);
-    window.ethereum.on("chainChanged", () => verifierReseau().then(rafraichir).catch(() => {}));
+    window.ethereum.on("chainChanged", () => {
+      if (!rechargerPage({ type: "info", titre: "Réseau changé", texte: "" })) verifierReseau().then(rafraichir).catch(() => {});
+    });
     const comptes = await window.ethereum.request({ method: "eth_accounts" }).catch(() => []);
     if (comptes.length) S.compteMM = utils.getAddress(comptes[0]);
     await verifierReseau().catch(() => {});
